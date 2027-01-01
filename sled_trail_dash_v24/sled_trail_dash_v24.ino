@@ -1043,7 +1043,9 @@ void drawOled() {
     if (headingKnown) snprintf(t, sizeof(t), "%d degrees", (int)lroundf(heading) % 360);
     else strcpy(t, fix ? "Start moving" : "Waiting for GPS");
     oledCentre(t, 60, u8g2_font_helvR10_tr);
-  } else if (oledPage == 5) {\n    drawOledRoadMap(fix, speed);\n  } else if (oledPage == 4) {
+  } else if (oledPage == 5) {
+    drawOledRoadMap(fix, speed);
+  } else if (oledPage == 4) {
     // A bar per satellite, strongest first: solid = in use, outline = heard but not locked
     int heard = satsHeard();
     snprintf(t, sizeof(t), "Sees %d, using %d", heard, satsUsed());
