@@ -1,0 +1,31 @@
+name: Build V24 firmware
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 core and libraries
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install TinyGPSPlus LovyanGFX U8g2
+      - name: Compile ESP32-S3 N16R8 (16 MB flash, OPI PSRAM)
+        run: |
+          set -euo pipefail
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=default_16MB,PSRAM=opi" --output-dir out sled_trail_dash_v24
+          mkdir -p fw
+          cp out/*.merged.bin fw/sled_trail_dash_v24_octal_cable.bin
+          cp out/sled_trail_dash_v24.ino.bin fw/sled_trail_dash_v24_octal_update.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sled-trail-dash-v24-n16r8
+          path: fw/*.bin
