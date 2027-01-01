@@ -979,12 +979,28 @@ void drawOledRoadMap(bool fix, const char *speed) {
   // 3.0 pixels per kilometre: roughly 42 km wide by 21 km high.
   auto px = [&](double lat, double lon) { return 64 + (int)lround((lon-lon0)*111.32*c*3.0); };
   auto py = [&](double lat, double lon) { return 38 - (int)lround((lat-lat0)*111.32*3.0); };
+  // Catmull-Rom interpolation rounds the coarse road survey points into
+  // smoother curves. Short line segments keep the renderer lightweight.
   for (const OledRoad &road : OLED_ROADS) {
-    for (int i=1; i<road.count; i++) {
-      int x1=px(road.p[i-1][0],road.p[i-1][1]), y1=py(road.p[i-1][0],road.p[i-1][1]);
-      int x2=px(road.p[i][0],road.p[i][1]), y2=py(road.p[i][0],road.p[i][1]);
-      if ((x1 < 0 && x2 < 0) || (x1 > 127 && x2 > 127) || (y1 < 10 && y2 < 10) || (y1 > 63 && y2 > 63)) continue;
-      oled.drawLine(x1,y1,x2,y2);
+    for (int i=0; i<road.count-1; i++) {
+      const int i0 = (i == 0) ? 0 : i-1;
+      const int i1 = i;
+      const int i2 = i+1;
+      const int i3 = (i+2 < road.count) ? i+2 : road.count-1;
+      const int x0=px(road.p[i0][0],road.p[i0][1]), y0=py(road.p[i0][0],road.p[i0][1]);
+      const int x1=px(road.p[i1][0],road.p[i1][1]), y1=py(road.p[i1][0],road.p[i1][1]);
+      const int x2=px(road.p[i2][0],road.p[i2][1]), y2=py(road.p[i2][0],road.p[i2][1]);
+      const int x3=px(road.p[i3][0],road.p[i3][1]), y3=py(road.p[i3][0],road.p[i3][1]);
+      int lastX=x1, lastY=y1;
+      for (int step=1; step<=6; step++) {
+        const float t=step/6.0f, t2=t*t, t3=t2*t;
+        int x=(int)lroundf(0.5f*((2*x1)+(-x0+x2)*t+(2*x0-5*x1+4*x2-x3)*t2+(-x0+3*x1-3*x2+x3)*t3));
+        int y=(int)lroundf(0.5f*((2*y1)+(-y0+y2)*t+(2*y0-5*y1+4*y2-y3)*t2+(-y0+3*y1-3*y2+y3)*t3));
+        if (!((lastX < 0 && x < 0) || (lastX > 127 && x > 127) ||
+              (lastY < 10 && y < 10) || (lastY > 63 && y > 63)))
+          oled.drawLine(lastX,lastY,x,y);
+        lastX=x; lastY=y;
+      }
     }
   }
   // Fixed centre marker; GPS course is only trusted while moving.
