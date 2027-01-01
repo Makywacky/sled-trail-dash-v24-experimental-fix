@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch a broad Southern Ontario road extract and emit a compact C++ header."""
+"""Fetch Toronto-and-north Ontario road data and emit a compact C++ header."""
 import json
 import math
 import pathlib
@@ -7,9 +7,9 @@ import time
 import urllib.parse
 import urllib.request
 
-# Covers Gilmour/Hastings and extends west/south through Hamilton and London,
-# and east/south through Belleville and the Bay of Quinte.
-BBOX = (42.80, -81.35, 45.25, -76.85)  # south, west, north, east
+# Covers Toronto and the region north/east to Gilmour and Hastings County.
+# The southern edge is just south of Toronto; all areas farther south are excluded.
+BBOX = (43.55, -81.35, 45.25, -76.85)  # south, west, north, east
 TAGS = (
     "motorway", "motorway_link", "trunk", "trunk_link",
     "primary", "primary_link", "secondary", "secondary_link",
