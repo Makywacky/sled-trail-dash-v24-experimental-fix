@@ -815,7 +815,7 @@ bool oledShouldBeDark(const Buddy &b) {
   if (v >= OLED_OFF_KMH) oledRiding = true;
   else if (v < OLED_ON_KMH) oledRiding = false;
   bool peek = (int32_t)(oledPeekUntil - millis()) > 0;
-  return oledRiding && !peek && !statsOpen && !offHeld() && !(b.any && b.p.state == HELP);
+  return oledRiding && oledPage != 5 && !peek && !statsOpen && !offHeld() && !(b.any && b.p.state == HELP);
 }
 
 // ---------- HIDDEN STATS ----------
@@ -947,6 +947,61 @@ void drawStats(const Buddy &b) {
   }
 }
 
+
+// ---------- OLED REGIONAL ROAD MAP ----------
+// Lightweight built-in Southern Ontario road skeleton. Coordinates are WGS84.
+// The dataset covers the Belleville-Hamilton corridor; the OLED shows a moving
+// local window around the GPS fix. This is an orientation aid, not navigation.
+struct OledRoad { const char *name; uint8_t count; float p[12][2]; };
+static const OledRoad OLED_ROADS[] = {
+  {"401", 12, {{42.98f,-81.25f},{43.08f,-80.95f},{43.13f,-80.75f},{43.20f,-80.45f},{43.22f,-80.10f},{43.25f,-79.90f},{43.45f,-79.65f},{43.60f,-79.50f},{43.70f,-79.35f},{43.82f,-79.10f},{43.95f,-78.80f},{44.16f,-77.38f}}},
+  {"403", 5, {{43.25f,-79.90f},{43.20f,-80.05f},{43.17f,-80.25f},{43.14f,-80.50f},{43.13f,-80.75f}}},
+  {"QEW", 6, {{43.25f,-79.90f},{43.32f,-79.80f},{43.38f,-79.75f},{43.45f,-79.70f},{43.55f,-79.62f},{43.63f,-79.55f}}},
+  {"407", 7, {{43.40f,-79.80f},{43.48f,-79.65f},{43.55f,-79.50f},{43.65f,-79.35f},{43.75f,-79.20f},{43.83f,-79.00f},{43.90f,-78.80f}}},
+  {"400", 6, {{43.65f,-79.40f},{43.80f,-79.50f},{43.95f,-79.55f},{44.10f,-79.60f},{44.25f,-79.65f},{44.38f,-79.68f}}},
+  {"6", 6, {{43.25f,-79.90f},{43.35f,-80.00f},{43.48f,-80.05f},{43.55f,-80.25f},{43.70f,-80.35f},{43.85f,-80.40f}}},
+  {"7", 7, {{43.70f,-79.35f},{43.85f,-79.25f},{44.00f,-79.10f},{44.10f,-78.95f},{44.20f,-78.80f},{44.30f,-78.30f},{44.35f,-77.80f}}},
+  {"115", 4, {{43.95f,-78.80f},{44.10f,-78.65f},{44.25f,-78.45f},{44.30f,-78.30f}}},
+  {"11", 5, {{43.80f,-79.50f},{44.05f,-79.60f},{44.30f,-79.65f},{44.55f,-79.70f},{44.80f,-79.75f}}}
+};
+void drawOledRoadMap(bool fix, const char *speed) {
+  char label[24];
+  oled.setFont(u8g2_font_helvR08_tr);
+  snprintf(label, sizeof(label), "S ONTARIO  %s", fix ? speed : "--");
+  oled.drawStr(0, 8, label);
+  if (!fix) {
+    oledCentre("Waiting for GPS", 35, u8g2_font_helvB10_tr);
+    oledCentre("Map needs a fix", 52, u8g2_font_helvR08_tr);
+    return;
+  }
+  const double lat0 = gps.location.lat(), lon0 = gps.location.lng();
+  const double c = cos(lat0 * DEG_TO_RAD);
+  // 3.0 pixels per kilometre: roughly 42 km wide by 21 km high.
+  auto px = [&](double lat, double lon) { return 64 + (int)lround((lon-lon0)*111.32*c*3.0); };
+  auto py = [&](double lat, double lon) { return 38 - (int)lround((lat-lat0)*111.32*3.0); };
+  for (const OledRoad &road : OLED_ROADS) {
+    for (int i=1; i<road.count; i++) {
+      int x1=px(road.p[i-1][0],road.p[i-1][1]), y1=py(road.p[i-1][0],road.p[i-1][1]);
+      int x2=px(road.p[i][0],road.p[i][1]), y2=py(road.p[i][0],road.p[i][1]);
+      if ((x1 < 0 && x2 < 0) || (x1 > 127 && x2 > 127) || (y1 < 10 && y2 < 10) || (y1 > 63 && y2 > 63)) continue;
+      oled.drawLine(x1,y1,x2,y2);
+    }
+  }
+  // Fixed centre marker; GPS course is only trusted while moving.
+  const int cx=64, cy=38;
+  if (headingKnown) {
+    float a=heading*DEG_TO_RAD, sx=sinf(a), cyh=cosf(a);
+    int tx=cx+(int)lround(10*sx), ty=cy-(int)lround(10*cyh);
+    int lx=cx+(int)lround(-6*sx-5*cyh), ly=cy+(int)lround(6*cyh-5*sx);
+    int rx=cx+(int)lround(-6*sx+5*cyh), ry=cy+(int)lround(6*cyh+5*sx);
+    oled.drawLine(tx,ty,lx,ly); oled.drawLine(lx,ly,rx,ry); oled.drawLine(rx,ry,tx,ty);
+    oled.drawDisc(cx,cy,2);
+  } else {
+    oled.drawCircle(cx,cy,4); oled.drawDisc(cx,cy,1);
+  }
+  oled.drawFrame(0,11,128,53);
+}
+
 void drawOled() {
   if (!oledOk || (int32_t)(welcomeUntil - millis()) > 0) return;
   static const char *NAMES[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
@@ -988,7 +1043,7 @@ void drawOled() {
     if (headingKnown) snprintf(t, sizeof(t), "%d degrees", (int)lroundf(heading) % 360);
     else strcpy(t, fix ? "Start moving" : "Waiting for GPS");
     oledCentre(t, 60, u8g2_font_helvR10_tr);
-  } else if (oledPage == 4) {
+  } else if (oledPage == 5) {\n    drawOledRoadMap(fix, speed);\n  } else if (oledPage == 4) {
     // A bar per satellite, strongest first: solid = in use, outline = heard but not locked
     int heard = satsHeard();
     snprintf(t, sizeof(t), "Sees %d, using %d", heard, satsUsed());
@@ -1397,7 +1452,7 @@ void loop() {
     } else if (statsOpen) statsPage = (statsPage + 1) % STATS_PAGES;
     else if (oledDark) oledPeekUntil = millis() + OLED_PEEK_MS;       // first tap only wakes the screen
     else {
-      oledPage = (oledPage + 1) % 5;
+      oledPage = (oledPage + 1) % 6;
       if (oledRiding) oledPeekUntil = millis() + OLED_PEEK_MS;
     }
     nextOled = millis();
