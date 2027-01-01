@@ -67,7 +67,7 @@ def simplify(points, tolerance_m=45.0):
     return [p for p, k in zip(points, keep) if k]
 
 def fetch():
-    body = QUERY.encode()
+    body = urllib.parse.urlencode({"data": QUERY}).encode()
     last = None
     for endpoint in ENDPOINTS:
         try:
