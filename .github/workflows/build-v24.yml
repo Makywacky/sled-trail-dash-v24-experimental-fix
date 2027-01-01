@@ -1,7 +1,10 @@
 name: Build V24 firmware
 on:
   push:
+    branches: [main, v24-oled-map]
+  pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: write
@@ -18,10 +21,18 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
           arduino-cli lib install TinyGPSPlus LovyanGFX U8g2
+      - name: Download and simplify OpenStreetMap road data
+        run: python3 tools/generate_oled_roads.py
+      - name: Configure larger dual-slot 16 MB OTA partition
+        run: |
+          set -euo pipefail
+          PARTITIONS_DIR="$(find "$HOME/.arduino15/packages/esp32/hardware/esp32" -type d -path '*/tools/partitions' | head -n1)"
+          test -n "$PARTITIONS_DIR"
+          cp sled_trail_dash_v24/partitions_16mb_ota.csv "$PARTITIONS_DIR/custom_16mb_ota.csv"
       - name: Compile ESP32-S3 N16R8 (16 MB flash, OPI PSRAM)
         run: |
           set -euo pipefail
-          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi" --output-dir out sled_trail_dash_v24
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi" --build-property build.partitions=custom_16mb_ota --output-dir out sled_trail_dash_v24
           mkdir -p fw
           cp out/*.merged.bin fw/sled_trail_dash_v24_octal_cable.bin
           cp out/sled_trail_dash_v24.ino.bin fw/sled_trail_dash_v24_octal_update.bin
@@ -31,7 +42,8 @@ jobs:
           path: fw/*.bin
 
       - name: Publish public firmware downloads
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v24.0.1 fw/*.bin --title "V24 Octal N16R8" --notes "Experimental V24 firmware for ESP32-S3 N16R8 (16 MB flash, 8 MB OPI PSRAM). Test build; preserve V23."
+          gh release create v24.0.5 fw/*.bin --title "V24.0.5 Toronto-and-North Heading-Up OLED Map N16R8" --notes "Experimental V24 OLED major-road map with OpenStreetMap-derived road geometry covering Toronto and areas north, including Gilmour/Hastings County. Coverage south of Toronto is excluded. The map rotates to keep direction of travel up. OpenStreetMap contributors; map data is an orientation aid, not turn-by-turn navigation. Preserve V23."
