@@ -1,7 +1,7 @@
 name: Build V24 firmware
 on:
   push:
-    branches: [main]
+    branches: [main, v24-oled-map]
   workflow_dispatch:
 permissions:
   contents: write
@@ -34,4 +34,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v24.0.1 fw/*.bin --title "V24 Octal N16R8" --notes "Experimental V24 firmware for ESP32-S3 N16R8 (16 MB flash, 8 MB OPI PSRAM). Test build; preserve V23."
+          gh release create v24.0.2 fw/*.bin --title "V24.0.2 OLED Road Map N16R8" --notes "Experimental V24 OLED regional road-map build for ESP32-S3 N16R8. Includes a lightweight Southern Ontario road overview on the OLED. Preserve V23."
