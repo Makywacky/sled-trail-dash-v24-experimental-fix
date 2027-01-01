@@ -1,7 +1,7 @@
-name: Build V24 firmware
+name: Build V25 firmware
 on:
   push:
-    branches: [main, v24-oled-map]
+    branches: [main, v24-oled-map, v25-oled-clock-compass]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
@@ -32,13 +32,13 @@ jobs:
       - name: Compile ESP32-S3 N16R8 (16 MB flash, OPI PSRAM)
         run: |
           set -euo pipefail
-          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi" --build-property build.partitions=custom_16mb_ota --output-dir out sled_trail_dash_v24
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi" --board-options "PartitionScheme=custom_16mb_ota" --output-dir out sled_trail_dash_v24
           mkdir -p fw
-          cp out/*.merged.bin fw/sled_trail_dash_v24_octal_cable.bin
-          cp out/sled_trail_dash_v24.ino.bin fw/sled_trail_dash_v24_octal_update.bin
+          cp out/*.merged.bin fw/sled_trail_dash_v25_octal_cable.bin
+          cp out/sled_trail_dash_v24.ino.bin fw/sled_trail_dash_v25_octal_update.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: sled-trail-dash-v24-n16r8
+          name: sled-trail-dash-v25-n16r8
           path: fw/*.bin
 
       - name: Publish public firmware downloads
@@ -46,4 +46,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v24.0.5 fw/*.bin --title "V24.0.5 Toronto-and-North Heading-Up OLED Map N16R8" --notes "Experimental V24 OLED major-road map with OpenStreetMap-derived road geometry covering Toronto and areas north, including Gilmour/Hastings County. Coverage south of Toronto is excluded. The map rotates to keep direction of travel up. OpenStreetMap contributors; map data is an orientation aid, not turn-by-turn navigation. Preserve V23."
+          gh release create v25.0.0 fw/*.bin --title "V25.0.0 Toronto-and-North OLED Map N16R8" --notes "V25 OLED major-road map with OpenStreetMap-derived road geometry covering Toronto and areas north, including Gilmour/Hastings County. Coverage south of Toronto is excluded. The map rotates to keep direction of travel up. OpenStreetMap contributors; map data is an orientation aid, not turn-by-turn navigation. Preserve V23."
