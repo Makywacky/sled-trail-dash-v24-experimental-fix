@@ -951,7 +951,7 @@ void drawStats(const Buddy &b) {
 
 // ---------- GPS-CENTRED, HEADING-UP OLED ROAD MAP ----------
 // The build generates oled_roads.h from OpenStreetMap road geometry.
-// Coordinates cover the Gilmour / Hastings area and the Belleville-Hamilton corridor.
+// Uses the existing Toronto-and-north coverage; V26 adds cardinal compass references.
 void drawOledRoadMap(bool fix, const char *speed) {
   char label[32];
   oled.setFont(u8g2_font_helvR08_tr);
@@ -1010,6 +1010,17 @@ void drawOledRoadMap(bool fix, const char *speed) {
   } else {
     oled.drawCircle(cx, cy, 4);
     oled.drawDisc(cx, cy, 1);
+  }
+  // Compass rose: cardinal labels rotate with the heading-up map.
+  // The travel marker remains at screen centre and points along the top edge.
+  const char *cardinals[4] = {"N", "E", "S", "W"};
+  const double bearings[4] = {0.0, 90.0, 180.0, 270.0};
+  for (int i = 0; i < 4; ++i) {
+    const double a = (bearings[i] - (headingKnown ? heading : 0.0)) * DEG_TO_RAD;
+    const int lx = 64 + (int)lround(24.0 * sin(a));
+    const int ly = 38 - (int)lround(24.0 * cos(a));
+    oled.setFont(u8g2_font_5x7_tr);
+    oled.drawStr(lx - 2, ly + 2, cardinals[i]);
   }
   oled.drawFrame(0, 11, 128, 53);
 }
