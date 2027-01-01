@@ -21,7 +21,7 @@ jobs:
       - name: Compile ESP32-S3 N16R8 (16 MB flash, OPI PSRAM)
         run: |
           set -euo pipefail
-          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=default_16MB,PSRAM=opi" --output-dir out sled_trail_dash_v24
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi" --output-dir out sled_trail_dash_v24
           mkdir -p fw
           cp out/*.merged.bin fw/sled_trail_dash_v24_octal_cable.bin
           cp out/sled_trail_dash_v24.ino.bin fw/sled_trail_dash_v24_octal_update.bin
