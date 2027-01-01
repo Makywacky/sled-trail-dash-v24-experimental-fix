@@ -18,6 +18,8 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
           arduino-cli lib install TinyGPSPlus LovyanGFX U8g2
+      - name: Download and simplify OpenStreetMap road data
+        run: python3 tools/generate_oled_roads.py
       - name: Compile ESP32-S3 N16R8 (16 MB flash, OPI PSRAM)
         run: |
           set -euo pipefail
@@ -34,4 +36,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v24.0.2 fw/*.bin --title "V24.0.2 OLED Road Map N16R8" --notes "Experimental V24 OLED regional road-map build for ESP32-S3 N16R8. Includes a lightweight Southern Ontario road overview on the OLED. Preserve V23."
+          gh release create v24.0.3 fw/*.bin --title "V24.0.3 Gilmour Coverage and Heading-Up OLED Map N16R8" --notes "Experimental V24 OLED road map with OpenStreetMap-derived road geometry covering Gilmour/Hastings and the Belleville-Hamilton corridor. The map rotates to keep direction of travel up. OpenStreetMap contributors; map data is an orientation aid, not turn-by-turn navigation. Preserve V23."
