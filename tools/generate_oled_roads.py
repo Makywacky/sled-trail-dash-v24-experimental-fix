@@ -1,129 +1,83 @@
 #!/usr/bin/env python3
-"""Fetch Toronto-and-north Ontario road data and emit a compact C++ header."""
-import json
-import math
-import pathlib
-import time
-import urllib.parse
-import urllib.request
+"""Fetch a compact set of major Ontario roads and emit an OLED C++ header."""
+import json, math, pathlib, time, urllib.parse, urllib.request
 
-# Covers Toronto and the region north/east to Gilmour and Hastings County.
-# The southern edge is just south of Toronto; all areas farther south are excluded.
-BBOX = (43.55, -81.35, 45.25, -76.85)  # south, west, north, east
-TAGS = (
-    "motorway", "motorway_link", "trunk", "trunk_link",
-    "primary", "primary_link", "secondary", "secondary_link",
-    "tertiary", "tertiary_link", "unclassified", "residential",
-    "living_street", "track"
-)
-CLASS = {
-    "motorway": 0, "motorway_link": 0, "trunk": 0, "trunk_link": 0,
-    "primary": 1, "primary_link": 1,
-    "secondary": 2, "secondary_link": 2,
-    "tertiary": 3, "tertiary_link": 3,
-    "unclassified": 4, "residential": 4, "living_street": 4,
-    "track": 5,
-}
+# Preserve the existing Toronto-and-north map coverage.
+BBOX = (43.55, -81.35, 45.25, -76.85)
+# Main roads only: local residential streets and tracks swamp tiny OLED flash.
+TAGS = ("motorway", "motorway_link", "trunk", "trunk_link",
+        "primary", "primary_link", "secondary", "secondary_link",
+        "tertiary", "tertiary_link")
+CLASS = {"motorway":0,"motorway_link":0,"trunk":0,"trunk_link":0,
+         "primary":1,"primary_link":1,"secondary":2,"secondary_link":2,
+         "tertiary":3,"tertiary_link":3}
 OUT = pathlib.Path("sled_trail_dash_v24/oled_roads.h")
 QUERY = f"""[out:json][timeout:180];
 way["highway"~"^({'|'.join(TAGS)})$"]({BBOX[0]},{BBOX[1]},{BBOX[2]},{BBOX[3]});
 out geom;"""
-ENDPOINTS = [
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
-]
+ENDPOINTS = ["https://overpass-api.de/api/interpreter",
+ "https://overpass.kumi.systems/api/interpreter",
+ "https://overpass.private.coffee/api/interpreter"]
 
-def simplify(points, tolerance_m=45.0):
-    if len(points) <= 2:
-        return points
-    lat_ref = sum(p["lat"] for p in points) / len(points)
-    sx = 111320.0 * math.cos(math.radians(lat_ref))
-    sy = 111320.0
-    xy = [(p["lon"] * sx, p["lat"] * sy) for p in points]
-    keep = [False] * len(xy)
-    keep[0] = keep[-1] = True
-    stack = [(0, len(xy) - 1)]
-    tol2 = tolerance_m * tolerance_m
+def simplify(points, tolerance_m=140.0):
+    if len(points)<=2: return points
+    lat_ref=sum(p["lat"] for p in points)/len(points)
+    sx=111320.0*math.cos(math.radians(lat_ref)); sy=111320.0
+    xy=[(p["lon"]*sx,p["lat"]*sy) for p in points]
+    keep=[False]*len(xy); keep[0]=keep[-1]=True; stack=[(0,len(xy)-1)]
+    tol2=tolerance_m*tolerance_m
     while stack:
-        a, b = stack.pop()
-        ax, ay = xy[a]; bx, by = xy[b]
-        dx, dy = bx - ax, by - ay
-        denom = dx * dx + dy * dy
-        best_i, best_d = -1, tol2
-        for i in range(a + 1, b):
-            px, py = xy[i]
+        a,b=stack.pop(); ax,ay=xy[a]; bx,by=xy[b]; dx,dy=bx-ax,by-ay
+        denom=dx*dx+dy*dy; best_i=-1; best_d=tol2
+        for i in range(a+1,b):
+            px,py=xy[i]
             if denom:
-                t = max(0.0, min(1.0, ((px-ax)*dx + (py-ay)*dy) / denom))
-                qx, qy = ax + t*dx, ay + t*dy
-            else:
-                qx, qy = ax, ay
-            d = (px-qx)**2 + (py-qy)**2
-            if d > best_d:
-                best_i, best_d = i, d
-        if best_i >= 0:
-            keep[best_i] = True
-            stack.append((a, best_i)); stack.append((best_i, b))
-    return [p for p, k in zip(points, keep) if k]
+                t=max(0.0,min(1.0,((px-ax)*dx+(py-ay)*dy)/denom)); qx,qy=ax+t*dx,ay+t*dy
+            else: qx,qy=ax,ay
+            d=(px-qx)**2+(py-qy)**2
+            if d>best_d: best_i,best_d=i,d
+        if best_i>=0:
+            keep[best_i]=True; stack.extend(((a,best_i),(best_i,b)))
+    return [p for p,k in zip(points,keep) if k]
 
 def fetch():
-    body = urllib.parse.urlencode({"data": QUERY}).encode()
-    last = None
+    body=urllib.parse.urlencode({"data":QUERY}).encode(); last=None
     for endpoint in ENDPOINTS:
         try:
-            req = urllib.request.Request(
-                endpoint, data=body,
-                headers={"Content-Type": "application/x-www-form-urlencoded",
-                         "User-Agent": "SledTrailDash/24 (OpenStreetMap data build)"})
-            with urllib.request.urlopen(req, timeout=240) as response:
-                return json.loads(response.read())
+            req=urllib.request.Request(endpoint,data=body,headers={
+                "Content-Type":"application/x-www-form-urlencoded",
+                "User-Agent":"SledTrailDash/24 (OpenStreetMap data build)"})
+            with urllib.request.urlopen(req,timeout=240) as response: return json.loads(response.read())
         except Exception as exc:
-            last = exc
-            print(f"Overpass endpoint failed: {endpoint}: {exc}", flush=True)
-            time.sleep(2)
+            last=exc; print(f"Overpass endpoint failed: {endpoint}: {exc}",flush=True); time.sleep(2)
     raise RuntimeError(f"Could not retrieve OpenStreetMap roads: {last}")
 
 def main():
-    data = fetch()
-    points = []
-    segments = []
-    seen = set()
-    for way in data.get("elements", []):
-        tags = way.get("tags", {})
-        cls = CLASS.get(tags.get("highway"))
-        geom = way.get("geometry", [])
-        if cls is None or len(geom) < 2:
-            continue
-        line = simplify(geom)
-        if len(line) < 2:
-            continue
-        # Deduplicate repeated geometry, keeping the more important class.
-        key = tuple((round(p["lat"] * 1e5), round(p["lon"] * 1e5)) for p in line)
-        if key in seen:
-            continue
-        seen.add(key)
-        first = len(points)
-        points.extend((round(p["lat"] * 1e7), round(p["lon"] * 1e7)) for p in line)
-        segments.append((first, len(line), cls))
-    if not segments:
-        raise RuntimeError("OpenStreetMap returned no road geometries")
-    with OUT.open("w", encoding="utf-8") as f:
+    data=fetch(); points=[]; segments=[]; seen=set()
+    for way in data.get("elements",[]):
+        cls=CLASS.get(way.get("tags",{}).get("highway")); geom=way.get("geometry",[])
+        if cls is None or len(geom)<2: continue
+        line=simplify(geom)
+        if len(line)<2: continue
+        key=tuple((round(p["lat"]*1e5),round(p["lon"]*1e5)) for p in line)
+        if key in seen: continue
+        seen.add(key); first=len(points)
+        points.extend((round(p["lat"]*1e7),round(p["lon"]*1e7)) for p in line)
+        segments.append((first,len(line),cls))
+    if not segments: raise RuntimeError("OpenStreetMap returned no road geometries")
+    with OUT.open("w",encoding="utf-8") as f:
         f.write("// Generated from OpenStreetMap; © OpenStreetMap contributors; ODbL.\n")
-        f.write("// Do not edit by hand. Regenerated by tools/generate_oled_roads.py.\n")
-        f.write("#pragma once\n#include <stdint.h>\n")
+        f.write("// Main roads only; regenerated by tools/generate_oled_roads.py.\n#pragma once\n#include <stdint.h>\n")
         f.write("struct OledRoadPoint { int32_t latE7; int32_t lonE7; };\n")
         f.write("struct OledRoadSegment { uint32_t first; uint16_t count; uint8_t roadClass; };\n")
         f.write("static const OledRoadPoint OLED_ROAD_POINTS[] = {\n")
-        for lat, lon in points:
-            f.write(f"{{{lat},{lon}}},\n")
+        for lat,lon in points: f.write(f"{{{lat},{lon}}},\n")
         f.write("};\nstatic const OledRoadSegment OLED_ROAD_SEGMENTS[] = {\n")
-        for first, count, cls in segments:
-            if count > 65535:
-                raise RuntimeError("Unexpectedly long OSM road geometry")
+        for first,count,cls in segments:
+            if count>65535: raise RuntimeError("Unexpectedly long OSM road geometry")
             f.write(f"{{{first},{count},{cls}}},\n")
         f.write("};\n")
         f.write(f"static const uint32_t OLED_ROAD_SEGMENT_COUNT = {len(segments)};\n")
-    print(f"Generated {len(segments)} road segments and {len(points)} simplified points ({OUT.stat().st_size:,} bytes).", flush=True)
+    print(f"Generated {len(segments)} major-road segments and {len(points)} points ({OUT.stat().st_size:,} bytes).",flush=True)
 
-if __name__ == "__main__":
-    main()
+if __name__=="__main__": main()
