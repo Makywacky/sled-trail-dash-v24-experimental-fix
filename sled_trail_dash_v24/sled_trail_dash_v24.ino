@@ -33,6 +33,7 @@
 #include <Wire.h>
 #include <U8g2lib.h>
 #include "page.h"
+#include "oled_roads.h"
 
 // ---------- SETTINGS ----------
 #define VERSION "v24"
@@ -948,74 +949,69 @@ void drawStats(const Buddy &b) {
 }
 
 
-// ---------- OLED REGIONAL ROAD MAP ----------
-// Lightweight built-in Southern Ontario road skeleton. Coordinates are WGS84.
-// The dataset covers the Belleville-Hamilton corridor; the OLED shows a moving
-// local window around the GPS fix. This is an orientation aid, not navigation.
-struct OledRoad { const char *name; uint8_t count; float p[12][2]; };
-static const OledRoad OLED_ROADS[] = {
-  {"401", 12, {{42.98f,-81.25f},{43.08f,-80.95f},{43.13f,-80.75f},{43.20f,-80.45f},{43.22f,-80.10f},{43.25f,-79.90f},{43.45f,-79.65f},{43.60f,-79.50f},{43.70f,-79.35f},{43.82f,-79.10f},{43.95f,-78.80f},{44.16f,-77.38f}}},
-  {"403", 5, {{43.25f,-79.90f},{43.20f,-80.05f},{43.17f,-80.25f},{43.14f,-80.50f},{43.13f,-80.75f}}},
-  {"QEW", 6, {{43.25f,-79.90f},{43.32f,-79.80f},{43.38f,-79.75f},{43.45f,-79.70f},{43.55f,-79.62f},{43.63f,-79.55f}}},
-  {"407", 7, {{43.40f,-79.80f},{43.48f,-79.65f},{43.55f,-79.50f},{43.65f,-79.35f},{43.75f,-79.20f},{43.83f,-79.00f},{43.90f,-78.80f}}},
-  {"400", 6, {{43.65f,-79.40f},{43.80f,-79.50f},{43.95f,-79.55f},{44.10f,-79.60f},{44.25f,-79.65f},{44.38f,-79.68f}}},
-  {"6", 6, {{43.25f,-79.90f},{43.35f,-80.00f},{43.48f,-80.05f},{43.55f,-80.25f},{43.70f,-80.35f},{43.85f,-80.40f}}},
-  {"7", 7, {{43.70f,-79.35f},{43.85f,-79.25f},{44.00f,-79.10f},{44.10f,-78.95f},{44.20f,-78.80f},{44.30f,-78.30f},{44.35f,-77.80f}}},
-  {"115", 4, {{43.95f,-78.80f},{44.10f,-78.65f},{44.25f,-78.45f},{44.30f,-78.30f}}},
-  {"11", 5, {{43.80f,-79.50f},{44.05f,-79.60f},{44.30f,-79.65f},{44.55f,-79.70f},{44.80f,-79.75f}}}
-};
+// ---------- GPS-CENTRED, HEADING-UP OLED ROAD MAP ----------
+// The build generates oled_roads.h from OpenStreetMap road geometry.
+// Coordinates cover the Gilmour / Hastings area and the Belleville-Hamilton corridor.
 void drawOledRoadMap(bool fix, const char *speed) {
-  char label[24];
+  char label[32];
   oled.setFont(u8g2_font_helvR08_tr);
-  snprintf(label, sizeof(label), "S ONTARIO  %s", fix ? speed : "--");
+  snprintf(label, sizeof(label), "ROAD MAP  %s", fix ? speed : "--");
   oled.drawStr(0, 8, label);
   if (!fix) {
     oledCentre("Waiting for GPS", 35, u8g2_font_helvB10_tr);
     oledCentre("Map needs a fix", 52, u8g2_font_helvR08_tr);
     return;
   }
-  const double lat0 = gps.location.lat(), lon0 = gps.location.lng();
-  const double c = cos(lat0 * DEG_TO_RAD);
-  // 3.0 pixels per kilometre: roughly 42 km wide by 21 km high.
-  auto px = [&](double lat, double lon) { return 64 + (int)lround((lon-lon0)*111.32*c*3.0); };
-  auto py = [&](double lat, double lon) { return 38 - (int)lround((lat-lat0)*111.32*3.0); };
-  // Catmull-Rom interpolation rounds the coarse road survey points into
-  // smoother curves. Short line segments keep the renderer lightweight.
-  for (const OledRoad &road : OLED_ROADS) {
-    for (int i=0; i<road.count-1; i++) {
-      const int i0 = (i == 0) ? 0 : i-1;
-      const int i1 = i;
-      const int i2 = i+1;
-      const int i3 = (i+2 < road.count) ? i+2 : road.count-1;
-      const int x0=px(road.p[i0][0],road.p[i0][1]), y0=py(road.p[i0][0],road.p[i0][1]);
-      const int x1=px(road.p[i1][0],road.p[i1][1]), y1=py(road.p[i1][0],road.p[i1][1]);
-      const int x2=px(road.p[i2][0],road.p[i2][1]), y2=py(road.p[i2][0],road.p[i2][1]);
-      const int x3=px(road.p[i3][0],road.p[i3][1]), y3=py(road.p[i3][0],road.p[i3][1]);
-      int lastX=x1, lastY=y1;
-      for (int step=1; step<=6; step++) {
-        const float t=step/6.0f, t2=t*t, t3=t2*t;
-        int x=(int)lroundf(0.5f*((2*x1)+(-x0+x2)*t+(2*x0-5*x1+4*x2-x3)*t2+(-x0+3*x1-3*x2+x3)*t3));
-        int y=(int)lroundf(0.5f*((2*y1)+(-y0+y2)*t+(2*y0-5*y1+4*y2-y3)*t2+(-y0+3*y1-3*y2+y3)*t3));
-        if (!((lastX < 0 && x < 0) || (lastX > 127 && x > 127) ||
-              (lastY < 10 && y < 10) || (lastY > 63 && y > 63)))
-          oled.drawLine(lastX,lastY,x,y);
-        lastX=x; lastY=y;
+
+  const double lat0 = gps.location.lat();
+  const double lon0 = gps.location.lng();
+  const double cosLat = cos(lat0 * DEG_TO_RAD);
+  // Broad local window: about 98 km wide by 41 km high.
+  const double pixelsPerMetre = 1.25 / 1000.0;
+  const double h = headingKnown ? heading * DEG_TO_RAD : 0.0;
+  const double sh = sin(h), ch = cos(h);
+
+  // Draw minor roads first so primary roads remain visible over them.
+  for (int roadClass = 5; roadClass >= 0; --roadClass) {
+    for (uint32_t r = 0; r < OLED_ROAD_SEGMENT_COUNT; ++r) {
+      const OledRoadSegment &road = OLED_ROAD_SEGMENTS[r];
+      if (road.roadClass != roadClass || road.count < 2) continue;
+      int lastX = 0, lastY = 0;
+      bool haveLast = false;
+      for (uint32_t i = 0; i < road.count; ++i) {
+        const OledRoadPoint &p = OLED_ROAD_POINTS[road.first + i];
+        const double lat = p.latE7 / 10000000.0;
+        const double lon = p.lonE7 / 10000000.0;
+        const double east = (lon - lon0) * 111320.0 * cosLat;
+        const double north = (lat - lat0) * 111320.0;
+        // Rotate the world by negative GPS course: direction of travel stays up.
+        const int x = 64 + (int)lround((east * ch - north * sh) * pixelsPerMetre);
+        const int y = 38 - (int)lround((east * sh + north * ch) * pixelsPerMetre);
+        if (haveLast) {
+          // Cheap reject for segments completely outside the display.
+          if (!((lastX < 0 && x < 0) || (lastX > 127 && x > 127) ||
+                (lastY < 11 && y < 11) || (lastY > 63 && y > 63))) {
+            oled.drawLine(lastX, lastY, x, y);
+            if (roadClass <= 1) oled.drawLine(lastX, lastY + 1, x, y + 1);
+          }
+        }
+        lastX = x; lastY = y; haveLast = true;
       }
     }
   }
-  // Fixed centre marker; GPS course is only trusted while moving.
-  const int cx=64, cy=38;
+
+  // Fixed centre marker; GPS course is used only when the heading is trustworthy.
+  const int cx = 64, cy = 38;
   if (headingKnown) {
-    float a=heading*DEG_TO_RAD, sx=sinf(a), cyh=cosf(a);
-    int tx=cx+(int)lround(10*sx), ty=cy-(int)lround(10*cyh);
-    int lx=cx+(int)lround(-6*sx-5*cyh), ly=cy+(int)lround(6*cyh-5*sx);
-    int rx=cx+(int)lround(-6*sx+5*cyh), ry=cy+(int)lround(6*cyh+5*sx);
-    oled.drawLine(tx,ty,lx,ly); oled.drawLine(lx,ly,rx,ry); oled.drawLine(rx,ry,tx,ty);
-    oled.drawDisc(cx,cy,2);
+    oled.drawLine(cx, cy - 11, cx - 5, cy + 5);
+    oled.drawLine(cx, cy - 11, cx + 5, cy + 5);
+    oled.drawLine(cx - 5, cy + 5, cx + 5, cy + 5);
+    oled.drawDisc(cx, cy, 2);
   } else {
-    oled.drawCircle(cx,cy,4); oled.drawDisc(cx,cy,1);
+    oled.drawCircle(cx, cy, 4);
+    oled.drawDisc(cx, cy, 1);
   }
-  oled.drawFrame(0,11,128,53);
+  oled.drawFrame(0, 11, 128, 53);
 }
 
 void drawOled() {
