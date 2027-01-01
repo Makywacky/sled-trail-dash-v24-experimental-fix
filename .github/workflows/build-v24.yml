@@ -40,4 +40,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v24.0.3 fw/*.bin --title "V24.0.3 Gilmour Coverage and Heading-Up OLED Map N16R8" --notes "Experimental V24 OLED road map with OpenStreetMap-derived road geometry covering Gilmour/Hastings and the Belleville-Hamilton corridor. The map rotates to keep direction of travel up. OpenStreetMap contributors; map data is an orientation aid, not turn-by-turn navigation. Preserve V23."
+          gh release create v24.0.4 fw/*.bin --title "V24.0.4 Toronto-and-North Heading-Up OLED Map N16R8" --notes "Experimental V24 OLED road map with OpenStreetMap-derived road geometry covering Toronto and areas north, including Gilmour/Hastings County. Coverage south of Toronto is excluded. The map rotates to keep direction of travel up. OpenStreetMap contributors; map data is an orientation aid, not turn-by-turn navigation. Preserve V23."
