@@ -1,5 +1,5 @@
 // Sled Trail Dash v24 Octal  -  ESP32-S3 + ATGM336H GPS + 4" ST7796S TFT + ESP-NOW buddy link
-// Every board runs the SAME firmware. To pair two: tap Pair on the phone page of both,
+// Every board runs the SAME firmware. Full V27 map retained; geometry simplified slightly. To pair two: tap Pair on the phone page of both,
 // or hold View for 2 seconds on both. The pairing and your name are remembered.
 // Versions 3 and up can talk to each other, but not to version 1 or 2.
 //
@@ -33,9 +33,10 @@
 #include <Wire.h>
 #include <U8g2lib.h>
 #include "page.h"
+#include "oled_roads.h"
 
 // ---------- SETTINGS ----------
-#define VERSION "v24"
+#define VERSION "v27"
 const bool TFT_INVERT = false;           // set true if the colours look like a photo negative
 const bool TFT_RED_BLUE_SWAP = false;    // set true if red and blue are swapped
 const uint8_t RADIO_CHANNEL = 1;         // must match on both boards
@@ -815,7 +816,7 @@ bool oledShouldBeDark(const Buddy &b) {
   if (v >= OLED_OFF_KMH) oledRiding = true;
   else if (v < OLED_ON_KMH) oledRiding = false;
   bool peek = (int32_t)(oledPeekUntil - millis()) > 0;
-  return oledRiding && !peek && !statsOpen && !offHeld() && !(b.any && b.p.state == HELP);
+  return oledRiding && oledPage != 5 && !peek && !statsOpen && !offHeld() && !(b.any && b.p.state == HELP);
 }
 
 // ---------- HIDDEN STATS ----------
@@ -947,6 +948,82 @@ void drawStats(const Buddy &b) {
   }
 }
 
+
+// ---------- GPS-CENTRED, HEADING-UP OLED ROAD MAP ----------
+// The build generates oled_roads.h from OpenStreetMap road geometry.
+// Uses the existing Toronto-and-north coverage; V26 adds cardinal compass references.
+void drawOledRoadMap(bool fix, const char *speed) {
+  char label[32];
+  oled.setFont(u8g2_font_helvR08_tr);
+  snprintf(label, sizeof(label), "ROAD MAP  %s", fix ? speed : "--");
+  oled.drawStr(0, 8, label);
+  if (!fix) {
+    oledCentre("Waiting for GPS", 35, u8g2_font_helvB10_tr);
+    oledCentre("Map needs a fix", 52, u8g2_font_helvR08_tr);
+    return;
+  }
+
+  const double lat0 = gps.location.lat();
+  const double lon0 = gps.location.lng();
+  const double cosLat = cos(lat0 * DEG_TO_RAD);
+  // Local detail window: about 32 km wide by 13 km high on the 128x64 OLED.
+  const double pixelsPerMetre = 4.0 / 1000.0;
+  const double h = headingKnown ? heading * DEG_TO_RAD : 0.0;
+  const double sh = sin(h), ch = cos(h);
+
+  // Road segments are pre-sorted by class (minor to major), so draw in one pass.
+  // This avoids scanning the full Ontario road database six times per OLED refresh.
+  for (uint32_t r = 0; r < OLED_ROAD_SEGMENT_COUNT; ++r) {
+    const OledRoadSegment &road = OLED_ROAD_SEGMENTS[r];
+    const int roadClass = road.roadClass;
+    if (road.count < 2) continue;
+    int lastX = 0, lastY = 0;
+    bool haveLast = false;
+    for (uint32_t i = 0; i < road.count; ++i) {
+      const OledRoadPoint &p = OLED_ROAD_POINTS[road.first + i];
+      const double lat = p.latE7 / 10000000.0;
+      const double lon = p.lonE7 / 10000000.0;
+      const double east = (lon - lon0) * 111320.0 * cosLat;
+      const double north = (lat - lat0) * 111320.0;
+      // Rotate the world by negative GPS course: direction of travel stays up.
+      const int x = 64 + (int)lround((east * ch - north * sh) * pixelsPerMetre);
+      const int y = 38 - (int)lround((east * sh + north * ch) * pixelsPerMetre);
+      if (haveLast) {
+        if (!((lastX < 0 && x < 0) || (lastX > 127 && x > 127) ||
+              (lastY < 11 && y < 11) || (lastY > 63 && y > 63))) {
+          oled.drawLine(lastX, lastY, x, y);
+          if (roadClass <= 1) oled.drawLine(lastX, lastY + 1, x, y + 1);
+        }
+      }
+      lastX = x; lastY = y; haveLast = true;
+    }
+  }
+
+  // Fixed centre marker; GPS course is used only when the heading is trustworthy.
+  const int cx = 64, cy = 38;
+  if (headingKnown) {
+    oled.drawLine(cx, cy - 11, cx - 5, cy + 5);
+    oled.drawLine(cx, cy - 11, cx + 5, cy + 5);
+    oled.drawLine(cx - 5, cy + 5, cx + 5, cy + 5);
+    oled.drawDisc(cx, cy, 2);
+  } else {
+    oled.drawCircle(cx, cy, 4);
+    oled.drawDisc(cx, cy, 1);
+  }
+  // Compass rose: cardinal labels rotate with the heading-up map.
+  // The travel marker remains at screen centre and points along the top edge.
+  const char *cardinals[4] = {"N", "E", "S", "W"};
+  const double bearings[4] = {0.0, 90.0, 180.0, 270.0};
+  for (int i = 0; i < 4; ++i) {
+    const double a = (bearings[i] - (headingKnown ? heading : 0.0)) * DEG_TO_RAD;
+    const int lx = 64 + (int)lround(24.0 * sin(a));
+    const int ly = 38 - (int)lround(24.0 * cos(a));
+    oled.setFont(u8g2_font_5x7_tr);
+    oled.drawStr(lx - 2, ly + 2, cardinals[i]);
+  }
+  oled.drawFrame(0, 11, 128, 53);
+}
+
 void drawOled() {
   if (!oledOk || (int32_t)(welcomeUntil - millis()) > 0) return;
   static const char *NAMES[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
@@ -988,6 +1065,8 @@ void drawOled() {
     if (headingKnown) snprintf(t, sizeof(t), "%d degrees", (int)lroundf(heading) % 360);
     else strcpy(t, fix ? "Start moving" : "Waiting for GPS");
     oledCentre(t, 60, u8g2_font_helvR10_tr);
+  } else if (oledPage == 5) {
+    drawOledRoadMap(fix, speed);
   } else if (oledPage == 4) {
     // A bar per satellite, strongest first: solid = in use, outline = heard but not locked
     int heard = satsHeard();
@@ -1397,7 +1476,7 @@ void loop() {
     } else if (statsOpen) statsPage = (statsPage + 1) % STATS_PAGES;
     else if (oledDark) oledPeekUntil = millis() + OLED_PEEK_MS;       // first tap only wakes the screen
     else {
-      oledPage = (oledPage + 1) % 5;
+      oledPage = (oledPage + 1) % 6;
       if (oledRiding) oledPeekUntil = millis() + OLED_PEEK_MS;
     }
     nextOled = millis();

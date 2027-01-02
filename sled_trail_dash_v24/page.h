@@ -25,7 +25,7 @@ async function post(u,b){try{const r=await fetch(u,{method:'POST',headers:{'Cont
 function update(){
  const f=$('fw').files[0],say=t=>$('msg').textContent=t;
  if(!f)return say('Pick a file first');
- if(f.size>1966080)return say('That is the full file for the cable. Pick the one ending in _update.bin');
+ if(f.size>7340032)return say('This update is larger than the OTA application slot. Use the full cable image.');
  const d=new FormData(),x=new XMLHttpRequest();d.append('fw',f);$('up').disabled=true;say('Starting');
  x.upload.onprogress=e=>say('Updating '+Math.round(e.loaded/e.total*100)+'%. Stay close and keep this page open');
  x.onload=()=>{$('up').disabled=false;say(x.status==200?'Updated. The dash is restarting. Rejoin its Wi-Fi and reload this page':x.responseText)};
