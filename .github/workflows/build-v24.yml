@@ -2,6 +2,9 @@ name: Build V27 high-detail map firmware
 on:
   push:
     branches: [v27-high-detail-map]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: read
