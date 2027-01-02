@@ -47,4 +47,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v25.0.0 fw/*.bin --clobber
+          if gh release view v25.0.1 >/dev/null 2>&1; then
+            gh release upload v25.0.1 fw/*.bin --clobber
+          else
+            gh release create v25.0.1 fw/*.bin --title "V25.0.1 Wi-Fi updater size fix" --notes "Maintenance update: removes the browser-side upload file-size cap. The ESP32 OTA partition remains the final capacity limit."
+          fi
