@@ -34,7 +34,7 @@ ENDPOINTS = [
     "https://overpass.private.coffee/api/interpreter",
 ]
 
-def simplify(points, tolerance_m=25.0):
+def simplify(points, tolerance_m=27.0):
     if len(points) <= 2:
         return points
     lat_ref = sum(p["lat"] for p in points) / len(points)
