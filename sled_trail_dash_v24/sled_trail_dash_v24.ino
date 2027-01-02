@@ -36,7 +36,7 @@
 #include "oled_roads.h"
 
 // ---------- SETTINGS ----------
-#define VERSION "v24"
+#define VERSION "v27"
 const bool TFT_INVERT = false;           // set true if the colours look like a photo negative
 const bool TFT_RED_BLUE_SWAP = false;    // set true if red and blue are swapped
 const uint8_t RADIO_CHANNEL = 1;         // must match on both boards
@@ -966,37 +966,36 @@ void drawOledRoadMap(bool fix, const char *speed) {
   const double lat0 = gps.location.lat();
   const double lon0 = gps.location.lng();
   const double cosLat = cos(lat0 * DEG_TO_RAD);
-  // Broad local window: about 98 km wide by 41 km high.
-  const double pixelsPerMetre = 1.25 / 1000.0;
+  // Local detail window: about 32 km wide by 13 km high on the 128x64 OLED.
+  const double pixelsPerMetre = 4.0 / 1000.0;
   const double h = headingKnown ? heading * DEG_TO_RAD : 0.0;
   const double sh = sin(h), ch = cos(h);
 
-  // Draw minor roads first so primary roads remain visible over them.
-  for (int roadClass = 5; roadClass >= 0; --roadClass) {
-    for (uint32_t r = 0; r < OLED_ROAD_SEGMENT_COUNT; ++r) {
-      const OledRoadSegment &road = OLED_ROAD_SEGMENTS[r];
-      if (road.roadClass != roadClass || road.count < 2) continue;
-      int lastX = 0, lastY = 0;
-      bool haveLast = false;
-      for (uint32_t i = 0; i < road.count; ++i) {
-        const OledRoadPoint &p = OLED_ROAD_POINTS[road.first + i];
-        const double lat = p.latE7 / 10000000.0;
-        const double lon = p.lonE7 / 10000000.0;
-        const double east = (lon - lon0) * 111320.0 * cosLat;
-        const double north = (lat - lat0) * 111320.0;
-        // Rotate the world by negative GPS course: direction of travel stays up.
-        const int x = 64 + (int)lround((east * ch - north * sh) * pixelsPerMetre);
-        const int y = 38 - (int)lround((east * sh + north * ch) * pixelsPerMetre);
-        if (haveLast) {
-          // Cheap reject for segments completely outside the display.
-          if (!((lastX < 0 && x < 0) || (lastX > 127 && x > 127) ||
-                (lastY < 11 && y < 11) || (lastY > 63 && y > 63))) {
-            oled.drawLine(lastX, lastY, x, y);
-            if (roadClass <= 1) oled.drawLine(lastX, lastY + 1, x, y + 1);
-          }
+  // Road segments are pre-sorted by class (minor to major), so draw in one pass.
+  // This avoids scanning the full Ontario road database six times per OLED refresh.
+  for (uint32_t r = 0; r < OLED_ROAD_SEGMENT_COUNT; ++r) {
+    const OledRoadSegment &road = OLED_ROAD_SEGMENTS[r];
+    const int roadClass = road.roadClass;
+    if (road.count < 2) continue;
+    int lastX = 0, lastY = 0;
+    bool haveLast = false;
+    for (uint32_t i = 0; i < road.count; ++i) {
+      const OledRoadPoint &p = OLED_ROAD_POINTS[road.first + i];
+      const double lat = p.latE7 / 10000000.0;
+      const double lon = p.lonE7 / 10000000.0;
+      const double east = (lon - lon0) * 111320.0 * cosLat;
+      const double north = (lat - lat0) * 111320.0;
+      // Rotate the world by negative GPS course: direction of travel stays up.
+      const int x = 64 + (int)lround((east * ch - north * sh) * pixelsPerMetre);
+      const int y = 38 - (int)lround((east * sh + north * ch) * pixelsPerMetre);
+      if (haveLast) {
+        if (!((lastX < 0 && x < 0) || (lastX > 127 && x > 127) ||
+              (lastY < 11 && y < 11) || (lastY > 63 && y > 63))) {
+          oled.drawLine(lastX, lastY, x, y);
+          if (roadClass <= 1) oled.drawLine(lastX, lastY + 1, x, y + 1);
         }
-        lastX = x; lastY = y; haveLast = true;
       }
+      lastX = x; lastY = y; haveLast = true;
     }
   }
 
