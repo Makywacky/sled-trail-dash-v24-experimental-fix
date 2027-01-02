@@ -33,6 +33,7 @@
 #include <Wire.h>
 #include <U8g2lib.h>
 #include "page.h"
+#include "oled_roads.h"
 
 // ---------- SETTINGS ----------
 #define VERSION "v27"
@@ -948,21 +949,57 @@ void drawStats(const Buddy &b) {
 }
 
 
-// ---------- GPS-CENTRED OLED COMPASS ----------
-// Detailed road geometry is deliberately not embedded in this build so the
-// firmware fits the existing 3 MiB application slot at flash offset 0x20000.
-// The full TFT map remains available from the SD card.
-// Compact build target: app3M_fat9M_16MB, application offset 0x20000.
+// ---------- GPS-CENTRED, HEADING-UP OLED ROAD MAP ----------
+// The build generates oled_roads.h from OpenStreetMap road geometry.
+// Uses the existing Toronto-and-north coverage; V26 adds cardinal compass references.
 void drawOledRoadMap(bool fix, const char *speed) {
   char label[32];
   oled.setFont(u8g2_font_helvR08_tr);
-  snprintf(label, sizeof(label), "MAP  %s", fix ? speed : "--");
+  snprintf(label, sizeof(label), "ROAD MAP  %s", fix ? speed : "--");
   oled.drawStr(0, 8, label);
   if (!fix) {
     oledCentre("Waiting for GPS", 35, u8g2_font_helvB10_tr);
     oledCentre("Map needs a fix", 52, u8g2_font_helvR08_tr);
     return;
   }
+
+  const double lat0 = gps.location.lat();
+  const double lon0 = gps.location.lng();
+  const double cosLat = cos(lat0 * DEG_TO_RAD);
+  // Local detail window: about 32 km wide by 13 km high on the 128x64 OLED.
+  const double pixelsPerMetre = 4.0 / 1000.0;
+  const double h = headingKnown ? heading * DEG_TO_RAD : 0.0;
+  const double sh = sin(h), ch = cos(h);
+
+  // Road segments are pre-sorted by class (minor to major), so draw in one pass.
+  // This avoids scanning the full Ontario road database six times per OLED refresh.
+  for (uint32_t r = 0; r < OLED_ROAD_SEGMENT_COUNT; ++r) {
+    const OledRoadSegment &road = OLED_ROAD_SEGMENTS[r];
+    const int roadClass = road.roadClass;
+    if (road.count < 2) continue;
+    int lastX = 0, lastY = 0;
+    bool haveLast = false;
+    for (uint32_t i = 0; i < road.count; ++i) {
+      const OledRoadPoint &p = OLED_ROAD_POINTS[road.first + i];
+      const double lat = p.latE7 / 10000000.0;
+      const double lon = p.lonE7 / 10000000.0;
+      const double east = (lon - lon0) * 111320.0 * cosLat;
+      const double north = (lat - lat0) * 111320.0;
+      // Rotate the world by negative GPS course: direction of travel stays up.
+      const int x = 64 + (int)lround((east * ch - north * sh) * pixelsPerMetre);
+      const int y = 38 - (int)lround((east * sh + north * ch) * pixelsPerMetre);
+      if (haveLast) {
+        if (!((lastX < 0 && x < 0) || (lastX > 127 && x > 127) ||
+              (lastY < 11 && y < 11) || (lastY > 63 && y > 63))) {
+          oled.drawLine(lastX, lastY, x, y);
+          if (roadClass <= 1) oled.drawLine(lastX, lastY + 1, x, y + 1);
+        }
+      }
+      lastX = x; lastY = y; haveLast = true;
+    }
+  }
+
+  // Fixed centre marker; GPS course is used only when the heading is trustworthy.
   const int cx = 64, cy = 38;
   if (headingKnown) {
     oled.drawLine(cx, cy - 11, cx - 5, cy + 5);
@@ -973,6 +1010,8 @@ void drawOledRoadMap(bool fix, const char *speed) {
     oled.drawCircle(cx, cy, 4);
     oled.drawDisc(cx, cy, 1);
   }
+  // Compass rose: cardinal labels rotate with the heading-up map.
+  // The travel marker remains at screen centre and points along the top edge.
   const char *cardinals[4] = {"N", "E", "S", "W"};
   const double bearings[4] = {0.0, 90.0, 180.0, 270.0};
   for (int i = 0; i < 4; ++i) {
