@@ -1,13 +1,10 @@
-name: Build V24 firmware
+name: Build V27 high-detail map firmware
 on:
   push:
-    branches: [main, v24-oled-map]
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
+    branches: [v27-high-detail-map]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,34 +13,51 @@ jobs:
       - uses: arduino/setup-arduino-cli@v2
       - name: Install ESP32 core and libraries
         run: |
+          set -euo pipefail
           arduino-cli config init
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
           arduino-cli lib install TinyGPSPlus LovyanGFX U8g2
-      - name: Download and simplify OpenStreetMap road data
-        run: python3 tools/generate_oled_roads.py
-      - name: Configure larger dual-slot 16 MB OTA partition
+      - name: Generate detailed Ontario road geometry
         run: |
           set -euo pipefail
-          PARTITIONS_DIR="$(find "$HOME/.arduino15/packages/esp32/hardware/esp32" -type d -path '*/tools/partitions' | head -n1)"
-          test -n "$PARTITIONS_DIR"
-          cp sled_trail_dash_v24/partitions_16mb_ota.csv "$PARTITIONS_DIR/custom_16mb_ota.csv"
-      - name: Compile ESP32-S3 N16R8 (16 MB flash, OPI PSRAM)
+          python3 -m py_compile tools/generate_oled_roads.py
+          python3 tools/generate_oled_roads.py
+          test -s sled_trail_dash_v24/oled_roads.h
+          wc -c sled_trail_dash_v24/oled_roads.h
+      - name: Select and verify 16 MB dual-OTA partition table
         run: |
           set -euo pipefail
-          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi" --build-property build.partitions=custom_16mb_ota --output-dir out sled_trail_dash_v24
+          cp sled_trail_dash_v24/partitions_16mb_ota.csv sled_trail_dash_v24/partitions.csv
+          python3 - <<'PY'
+          import csv
+          rows=[]
+          with open("sled_trail_dash_v24/partitions.csv", newline="") as f:
+              for row in csv.reader(line for line in f if not line.lstrip().startswith("#")):
+                  if row and row[0].strip(): rows.append(row)
+          parts={r[0].strip(): (int(r[3],0),int(r[4],0)) for r in rows}
+          assert parts["app0"] == (0x20000,0x700000), parts
+          assert parts["app1"] == (0x720000,0x700000), parts
+          assert parts["spiffs"] == (0xE20000,0x1E0000), parts
+          assert parts["spiffs"][0]+parts["spiffs"][1] == 0x1000000, parts
+          print("Partition layout verified: 2 x 7 MiB OTA, 1.875 MiB SPIFFS, 16 MiB total.")
+          PY
+      - name: Compile ESP32-S3 N16R8
+        run: |
+          set -euo pipefail
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi" --build-property upload.maximum_size=7340032 --output-dir out sled_trail_dash_v24
           mkdir -p fw
-          cp out/*.merged.bin fw/sled_trail_dash_v24_octal_cable.bin
-          cp out/sled_trail_dash_v24.ino.bin fw/sled_trail_dash_v24_octal_update.bin
+          cp out/*.merged.bin fw/sled_trail_dash_v27_octal_cable.bin
+          cp out/sled_trail_dash_v24.ino.bin fw/sled_trail_dash_v27_octal_update.bin
+          OTA_SIZE=$(stat -c%s fw/sled_trail_dash_v27_octal_update.bin)
+          CABLE_SIZE=$(stat -c%s fw/sled_trail_dash_v27_octal_cable.bin)
+          echo "OTA image: $OTA_SIZE bytes"
+          echo "Cable image: $CABLE_SIZE bytes"
+          test "$OTA_SIZE" -le 7340032
+          test "$CABLE_SIZE" -le 16777216
       - uses: actions/upload-artifact@v4
         with:
-          name: sled-trail-dash-v24-n16r8
+          name: sled-trail-dash-v27-high-detail-map-n16r8
           path: fw/*.bin
-
-      - name: Publish public firmware downloads
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create v24.0.4 fw/*.bin --title "V24.0.4 Toronto-and-North Heading-Up OLED Map N16R8" --notes "Experimental V24 OLED road map with OpenStreetMap-derived road geometry covering Toronto and areas north, including Gilmour/Hastings County. Coverage south of Toronto is excluded. The map rotates to keep direction of travel up. OpenStreetMap contributors; map data is an orientation aid, not turn-by-turn navigation. Preserve V23."
+          if-no-files-found: error
