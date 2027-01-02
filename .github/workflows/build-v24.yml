@@ -47,4 +47,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v25.0.0 fw/*.bin --title "V25.0.0 Toronto-and-North OLED Map N16R8" --notes "V25 OLED major-road map with OpenStreetMap-derived road geometry covering Toronto and areas north, including Gilmour/Hastings County. Coverage south of Toronto is excluded. The map rotates to keep direction of travel up. OpenStreetMap contributors; map data is an orientation aid, not turn-by-turn navigation. Preserve V23."
+          gh release upload v25.0.0 fw/*.bin --clobber
