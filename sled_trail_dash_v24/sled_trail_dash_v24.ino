@@ -33,9 +33,10 @@
 #include <Wire.h>
 #include <U8g2lib.h>
 #include "page.h"
+#include "oled_roads.h"
 
 // ---------- SETTINGS ----------
-#define VERSION "v24"
+#define VERSION "v26"
 const bool TFT_INVERT = false;           // set true if the colours look like a photo negative
 const bool TFT_RED_BLUE_SWAP = false;    // set true if red and blue are swapped
 const uint8_t RADIO_CHANNEL = 1;         // must match on both boards
@@ -215,6 +216,68 @@ int batteryFromVoltage() {
   return 100;
 }
 int batteryPercent() { return batteryShown; }
+
+// Runtime estimates use the existing voltage-derived battery percentage.
+// 120 mA is a conservative planning estimate for ESP32 + enabled Wi-Fi/ESP-NOW,
+// OLED and power LED, with the addressable RGB LED off. This is not a current
+// measurement; calibrate these constants against a meter on the finished board.
+// ATGM336H continuous operation is specified below 25 mA at 3.3 V.
+const float BATTERY_CAPACITY_MAH = 3890.0f;
+const float DASH_ACTIVE_MA = 120.0f;
+const float GPS_ONLY_MA = 25.0f;
+
+uint32_t batteryMinutesRemaining(float currentMa) {
+  if (!batteryKnown() || currentMa <= 0) return 0;
+  float remainingMah = BATTERY_CAPACITY_MAH * batteryPercent() / 100.0f;
+  return (uint32_t)lroundf(remainingMah / currentMa * 60.0f);
+}
+
+void formatHoursMinutes(char *out, size_t n, uint32_t minutes) {
+  snprintf(out, n, "%luh %02lum", (unsigned long)(minutes / 60),
+           (unsigned long)(minutes % 60));
+}
+
+// Convert GPS UTC calendar fields to Unix time, then let the ESP32 timezone
+// database apply Eastern Standard/Daylight time (Ontario).
+int64_t daysFromCivil(int y, unsigned m, unsigned d) {
+  y -= m <= 2;
+  const int era = (y >= 0 ? y : y - 399) / 400;
+  const unsigned yoe = (unsigned)(y - era * 400);
+  const unsigned doy = (153 * (m + (m > 2 ? (unsigned)-3 : 9)) + 2) / 5 + d - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return (int64_t)era * 146097 + (int64_t)doe - 719468;
+}
+
+bool localGpsTime(char *out, size_t n) {
+  if (!gps.date.isValid() || !gps.time.isValid() ||
+      gps.date.age() > 10000 || gps.time.age() > 10000) {
+    snprintf(out, n, "--:--");
+    return false;
+  }
+  static bool timezoneSet = false;
+  if (!timezoneSet) {
+    setenv("TZ", "EST5EDT,M3.2.0/2,M11.1.0/2", 1);
+    tzset();
+    timezoneSet = true;
+  }
+  int y = gps.date.year();
+  int64_t epoch = daysFromCivil(y, gps.date.month(), gps.date.day()) * 86400LL +
+                  gps.time.hour() * 3600LL + gps.time.minute() * 60LL +
+                  gps.time.second();
+  time_t utc = (time_t)epoch;
+  struct tm local;
+  if (!localtime_r(&utc, &local)) { snprintf(out, n, "--:--"); return false; }
+  snprintf(out, n, "%02d:%02d", local.tm_hour, local.tm_min);
+  return true;
+}
+
+void drawLocalClockRight(int baseline) {
+  char clockText[8];
+  localGpsTime(clockText, sizeof(clockText));
+  oled.setFont(u8g2_font_5x7_tr);
+  oled.drawStr(128 - oled.getStrWidth(clockText), baseline, clockText);
+  oled.setFont(u8g2_font_helvR08_tr);
+}
 
 void readBattery() {
   if (!batteryFitted || (int32_t)(millis() - batteryNext) < 0) return;
@@ -815,7 +878,7 @@ bool oledShouldBeDark(const Buddy &b) {
   if (v >= OLED_OFF_KMH) oledRiding = true;
   else if (v < OLED_ON_KMH) oledRiding = false;
   bool peek = (int32_t)(oledPeekUntil - millis()) > 0;
-  return oledRiding && !peek && !statsOpen && !offHeld() && !(b.any && b.p.state == HELP);
+  return oledRiding && oledPage != 5 && oledPage != 6 && !peek && !statsOpen && !offHeld() && !(b.any && b.p.state == HELP);
 }
 
 // ---------- HIDDEN STATS ----------
@@ -947,6 +1010,83 @@ void drawStats(const Buddy &b) {
   }
 }
 
+
+// ---------- GPS-CENTRED, HEADING-UP OLED ROAD MAP ----------
+// The build generates oled_roads.h from OpenStreetMap road geometry.
+// Coordinates cover the Gilmour / Hastings area and the Belleville-Hamilton corridor.
+void drawOledRoadMap(bool fix, const char *speed) {
+  char label[32];
+  oled.setFont(u8g2_font_helvR08_tr);
+  snprintf(label, sizeof(label), "ROAD MAP  %s", fix ? speed : "--");
+  oled.drawStr(0, 8, label);
+  if (!fix) {
+    oledCentre("Waiting for GPS", 35, u8g2_font_helvB10_tr);
+    oledCentre("Map needs a fix", 52, u8g2_font_helvR08_tr);
+    return;
+  }
+
+  const double lat0 = gps.location.lat();
+  const double lon0 = gps.location.lng();
+  const double cosLat = cos(lat0 * DEG_TO_RAD);
+  // Broad local window: about 98 km wide by 41 km high.
+  const double pixelsPerMetre = 1.25 / 1000.0;
+  const double h = headingKnown ? heading * DEG_TO_RAD : 0.0;
+  const double sh = sin(h), ch = cos(h);
+
+  // Draw minor roads first so primary roads remain visible over them.
+  for (int roadClass = 5; roadClass >= 0; --roadClass) {
+    for (uint32_t r = 0; r < OLED_ROAD_SEGMENT_COUNT; ++r) {
+      const OledRoadSegment &road = OLED_ROAD_SEGMENTS[r];
+      if (road.roadClass != roadClass || road.count < 2) continue;
+      int lastX = 0, lastY = 0;
+      bool haveLast = false;
+      for (uint32_t i = 0; i < road.count; ++i) {
+        const OledRoadPoint &p = OLED_ROAD_POINTS[road.first + i];
+        const double lat = p.latE7 / 10000000.0;
+        const double lon = p.lonE7 / 10000000.0;
+        const double east = (lon - lon0) * 111320.0 * cosLat;
+        const double north = (lat - lat0) * 111320.0;
+        // Rotate the world by negative GPS course: direction of travel stays up.
+        const int x = 64 + (int)lround((east * ch - north * sh) * pixelsPerMetre);
+        const int y = 38 - (int)lround((east * sh + north * ch) * pixelsPerMetre);
+        if (haveLast) {
+          // Cheap reject for segments completely outside the display.
+          if (!((lastX < 0 && x < 0) || (lastX > 127 && x > 127) ||
+                (lastY < 11 && y < 11) || (lastY > 63 && y > 63))) {
+            oled.drawLine(lastX, lastY, x, y);
+            if (roadClass <= 1) oled.drawLine(lastX, lastY + 1, x, y + 1);
+          }
+        }
+        lastX = x; lastY = y; haveLast = true;
+      }
+    }
+  }
+
+  // Fixed centre marker; GPS course is used only when the heading is trustworthy.
+  const int cx = 64, cy = 38;
+  if (headingKnown) {
+    oled.drawLine(cx, cy - 11, cx - 5, cy + 5);
+    oled.drawLine(cx, cy - 11, cx + 5, cy + 5);
+    oled.drawLine(cx - 5, cy + 5, cx + 5, cy + 5);
+    oled.drawDisc(cx, cy, 2);
+  } else {
+    oled.drawCircle(cx, cy, 4);
+    oled.drawDisc(cx, cy, 1);
+  }
+  // Compass rose: cardinal reference labels rotate with the heading-up map.
+  // The rider marker remains fixed at centre and points toward the top of the display.
+  const char *cardinals[4] = {"N", "E", "S", "W"};
+  const double bearings[4] = {0.0, 90.0, 180.0, 270.0};
+  oled.setFont(u8g2_font_5x7_tr);
+  for (int i = 0; i < 4; ++i) {
+    const double a = (bearings[i] - (headingKnown ? heading : 0.0)) * DEG_TO_RAD;
+    const int lx = 64 + (int)lround(24.0 * sin(a));
+    const int ly = 38 - (int)lround(24.0 * cos(a));
+    oled.drawStr(lx - 2, ly + 2, cardinals[i]);
+  }
+  oled.drawFrame(0, 11, 128, 53);
+}
+
 void drawOled() {
   if (!oledOk || (int32_t)(welcomeUntil - millis()) > 0) return;
   static const char *NAMES[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
@@ -979,6 +1119,27 @@ void drawOled() {
     oledCentre("Tap BOOT to stay on", 50, u8g2_font_helvR08_tr);
   } else if (oledPage == 0) {
     oledStatus(b, fix, sats);
+  } else if (oledPage == 6) {
+    oled.setFont(u8g2_font_helvB10_tr);
+    oled.drawStr(0, 11, "BATTERY REMAINING");
+    drawLocalClockRight(11);
+    if (batteryKnown()) {
+      char value[20];
+      snprintf(t, sizeof(t), "%d%%  %.2fV", batteryPercent(), batteryV);
+      oled.setFont(u8g2_font_helvR08_tr);
+      oled.drawStr(0, 25, t);
+      formatHoursMinutes(value, sizeof(value), batteryMinutesRemaining(DASH_ACTIVE_MA));
+      oled.setFont(u8g2_font_helvB12_tr);
+      oled.drawStr(0, 43, value);
+      oled.setFont(u8g2_font_5x7_tr);
+      oled.drawStr(0, 51, "ESP + radio + OLED");
+      formatHoursMinutes(value, sizeof(value), batteryMinutesRemaining(GPS_ONLY_MA));
+      oled.setFont(u8g2_font_helvR08_tr);
+      snprintf(t, sizeof(t), "GPS only: %s", value);
+      oled.drawStr(0, 63, t);
+    } else {
+      oledCentre("Battery not wired", 38, u8g2_font_helvR10_tr);
+    }
   } else if (oledPage == 2) {
     oledCentre(speed, 50, u8g2_font_logisoso50_tn);
     oledCentre("km/h", 63, u8g2_font_helvR08_tr);
@@ -988,6 +1149,8 @@ void drawOled() {
     if (headingKnown) snprintf(t, sizeof(t), "%d degrees", (int)lroundf(heading) % 360);
     else strcpy(t, fix ? "Start moving" : "Waiting for GPS");
     oledCentre(t, 60, u8g2_font_helvR10_tr);
+  } else if (oledPage == 5) {
+    drawOledRoadMap(fix, speed);
   } else if (oledPage == 4) {
     // A bar per satellite, strongest first: solid = in use, outline = heard but not locked
     int heard = satsHeard();
@@ -1397,7 +1560,7 @@ void loop() {
     } else if (statsOpen) statsPage = (statsPage + 1) % STATS_PAGES;
     else if (oledDark) oledPeekUntil = millis() + OLED_PEEK_MS;       // first tap only wakes the screen
     else {
-      oledPage = (oledPage + 1) % 5;
+      oledPage = (oledPage + 1) % 7;
       if (oledRiding) oledPeekUntil = millis() + OLED_PEEK_MS;
     }
     nextOled = millis();

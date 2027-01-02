@@ -1,7 +1,10 @@
-name: Build V24 firmware
+name: Build V26 firmware
 on:
   push:
+    branches: [main, v24-oled-map, v25-oled-clock-compass, v26-battery-runtime-compass-clock]
+  pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 permissions:
   contents: write
@@ -18,20 +21,30 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
           arduino-cli lib install TinyGPSPlus LovyanGFX U8g2
+      - name: Download and simplify OpenStreetMap road data
+        run: python3 tools/generate_oled_roads.py
+      - name: Configure larger dual-slot 16 MB OTA partition
+        run: |
+          set -euo pipefail
+          # Arduino-ESP32's documented source-level override: a file named
+          # partitions.csv in the sketch directory takes precedence.
+          cp sled_trail_dash_v24/partitions_16mb_ota.csv sled_trail_dash_v24/partitions.csv
       - name: Compile ESP32-S3 N16R8 (16 MB flash, OPI PSRAM)
         run: |
           set -euo pipefail
-          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi" --output-dir out sled_trail_dash_v24
+          # 0x6F0000 bytes per OTA app slot in partitions_16mb_ota.csv.
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi" --build-property upload.maximum_size=7274496 --output-dir out sled_trail_dash_v24
           mkdir -p fw
-          cp out/*.merged.bin fw/sled_trail_dash_v24_octal_cable.bin
-          cp out/sled_trail_dash_v24.ino.bin fw/sled_trail_dash_v24_octal_update.bin
+          cp out/*.merged.bin fw/sled_trail_dash_v26_octal_cable.bin
+          cp out/sled_trail_dash_v24.ino.bin fw/sled_trail_dash_v26_octal_update.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: sled-trail-dash-v24-n16r8
+          name: sled-trail-dash-v26-n16r8
           path: fw/*.bin
 
       - name: Publish public firmware downloads
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v24.0.1 fw/*.bin --title "V24 Octal N16R8" --notes "Experimental V24 firmware for ESP32-S3 N16R8 (16 MB flash, 8 MB OPI PSRAM). Test build; preserve V23."
+          gh release create v26.0.0 fw/*.bin --title "V26.0.0 OLED Map, Compass and Battery Runtime N16R8" --notes "V26 adds a rotating cardinal compass rose, GPS-derived Ontario local clock, and an OLED battery runtime page for a 3890 mAh battery. Runtime is an estimate based on assumed current draws (120 mA dash active; 25 mA GPS-only) and the existing voltage-derived percentage, not a measured fuel gauge. Includes the Toronto-and-north OpenStreetMap road map. Preserve V23."
