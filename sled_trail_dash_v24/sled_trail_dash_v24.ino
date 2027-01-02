@@ -1,5 +1,5 @@
 // Sled Trail Dash v24 Octal  -  ESP32-S3 + ATGM336H GPS + 4" ST7796S TFT + ESP-NOW buddy link
-// Every board runs the SAME firmware. To pair two: tap Pair on the phone page of both,
+// Every board runs the SAME firmware. Full V27 map retained; geometry simplified slightly. To pair two: tap Pair on the phone page of both,
 // or hold View for 2 seconds on both. The pairing and your name are remembered.
 // Versions 3 and up can talk to each other, but not to version 1 or 2.
 //
