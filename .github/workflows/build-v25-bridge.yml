@@ -1,0 +1,42 @@
+name: Build V25 OTA bridge
+on:
+  push:
+    branches: [v25-ota-bridge]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 core
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+      - name: Configure matching 16 MB OTA partition
+        run: cp sled_trail_dash_bridge/partitions.csv sled_trail_dash_bridge/partitions.csv
+      - name: Compile small recovery bridge for ESP32-S3 N16R8
+        run: |
+          set -euo pipefail
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi" --build-property upload.maximum_size=7274496 --output-dir out sled_trail_dash_bridge
+          mkdir -p fw
+          cp out/sled_trail_dash_bridge.ino.bin fw/sled_trail_dash_v25_bridge_update.bin
+          stat -c '%n %s bytes' fw/*.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sled-trail-dash-v25-bridge
+          path: fw/*.bin
+      - name: Publish bridge download
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v25-bridge-0.1 >/dev/null 2>&1; then
+            gh release upload v25-bridge-0.1 fw/*.bin --clobber
+          else
+            gh release create v25-bridge-0.1 fw/*.bin --title "V25 OTA bridge 0.1" --notes "Temporary small recovery firmware. Install this from the existing V24 updater, then connect to TrailDash-Bridge and upload the V25 _update.bin file."
+          fi
