@@ -952,6 +952,7 @@ void drawStats(const Buddy &b) {
 // Detailed road geometry is deliberately not embedded in this build so the
 // firmware fits the existing 3 MiB application slot at flash offset 0x20000.
 // The full TFT map remains available from the SD card.
+// Compact build target: app3M_fat9M_16MB, application offset 0x20000.
 void drawOledRoadMap(bool fix, const char *speed) {
   char label[32];
   oled.setFont(u8g2_font_helvR08_tr);
